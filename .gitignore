@@ -6,6 +6,9 @@
 build/
 **/build/
 **/.dart_tool/
+**/.gradle/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
 **/pubspec.lock
 
 # IDE & OS
