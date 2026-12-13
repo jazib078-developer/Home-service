@@ -1,0 +1,16 @@
+name: home_service_core
+description: Shared domain entities, validation rules, booking state machine, and repository contracts for the Home Service platform.
+version: 0.4.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  http: ^1.6.0
+  intl: ^0.20.2
+  meta: ^1.17.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.30.0

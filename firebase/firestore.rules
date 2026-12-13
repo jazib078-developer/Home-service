@@ -1,0 +1,136 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).data.role == 'admin'
+        && userDoc(request.auth.uid).data.isBlocked != true;
+    }
+
+    function isNotBlocked() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).data.isBlocked != true;
+    }
+
+    function isApprovedWorker(uid) {
+      return exists(/databases/$(database)/documents/workers/$(uid))
+        && get(/databases/$(database)/documents/workers/$(uid)).data.verificationStatus == 'approved'
+        && get(/databases/$(database)/documents/workers/$(uid)).data.isBlocked != true;
+    }
+
+    // Users collection: strict self-read/write or admin override.
+    // Customers cannot read other customers' personal user records (SRS Sec 12).
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role in ['customer', 'worker']
+        && request.resource.data.isBlocked == false;
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.isBlocked == resource.data.isBlocked
+      );
+      allow delete: if false;
+    }
+
+    // Fixed-price service catalog: readable by any signed-in user, writable only by Admin.
+    match /services/{serviceId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Worker profiles: public-to-authenticated for approved workers, owner can read/create own,
+    // only Admin can mutate verificationStatus or isBlocked.
+    match /workers/{workerId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == workerId
+        || isAdmin()
+        || (resource.data.verificationStatus == 'approved' && resource.data.isBlocked != true)
+      );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == workerId
+        && request.resource.data.verificationStatus == 'pending'
+        && request.resource.data.isBlocked == false;
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == workerId
+        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        && request.resource.data.isBlocked == resource.data.isBlocked
+        && request.resource.data.ratingAverage == resource.data.ratingAverage
+        && request.resource.data.ratingCount == resource.data.ratingCount
+        && request.resource.data.completedJobsCount == resource.data.completedJobsCount
+      );
+
+      allow delete: if false;
+    }
+
+    // Bookings: Customer can create pending booking only for an approved worker and exact catalog price.
+    // Customer can read own bookings; Worker can read assigned bookings; Admin reads all.
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid
+        || resource.data.workerId == request.auth.uid
+        || isAdmin()
+      );
+
+      allow create: if isNotBlocked()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && isApprovedWorker(request.resource.data.workerId)
+        && exists(/databases/$(database)/documents/services/$(request.resource.data.serviceId))
+        && request.resource.data.fixedPricePkr ==
+             get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.fixedPricePkr;
+
+      allow update: if isAdmin() || (
+        isNotBlocked() && (
+          // Customer may cancel their own pending booking
+          (
+            resource.data.customerId == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectionOrCancelReason', 'updatedAt'])
+          )
+          // Approved assigned worker may accept/reject pending, or complete accepted
+          || (
+            resource.data.workerId == request.auth.uid
+            && isApprovedWorker(request.auth.uid)
+            && (
+              (resource.data.status == 'pending' && request.resource.data.status in ['accepted', 'rejected'])
+              || (resource.data.status == 'accepted' && request.resource.data.status == 'completed')
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectionOrCancelReason', 'updatedAt'])
+          )
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // Notifications: readable & markable as read only by recipient; created by Cloud Functions.
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
+      allow update: if isSignedIn()
+        && resource.data.recipientId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow create, delete: if false;
+    }
+  }
+}

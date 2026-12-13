@@ -1,0 +1,16 @@
+name: home_service_dev_api
+description: Local JSON-persisted REST server for cross-app development and offline supervisor demos.
+version: 0.4.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  home_service_core:
+    path: ../../packages/home_service_core
+
+dev_dependencies:
+  http: ^1.6.0
+  lints: ^6.1.0
+  test: ^1.30.0
